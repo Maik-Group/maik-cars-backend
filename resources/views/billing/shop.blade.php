@@ -46,5 +46,9 @@
         </div>
     @endforeach
     <p><small>Purchases are confirmed after payment verification. Returning to the app does not automatically add credits.</small></p>
+    <p><small>Before purchase, please review the <a href="{{ route('legal.terms.en') }}">Terms of Use</a>,
+    <a href="{{ route('legal.refund.en') }}">Refund Policy</a>,
+    <a href="{{ route('legal.cancellation.en') }}">Cancellation Policy</a>, and
+    <a href="{{ route('legal.privacy.en') }}">Privacy Policy</a>.</small></p>
     <p><a href="maikcat://subscriptions">Return to Maik Cat</a></p>
 </main></body></html>

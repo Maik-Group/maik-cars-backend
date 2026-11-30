@@ -14,6 +14,10 @@
     <link rel="apple-touch-icon" sizes="180x180" href="{{ asset('images/favicon/apple-touch-icon.png') }}">
     <link rel="stylesheet" href="{{ asset('css/portfolio.css') }}?v={{ @filemtime(public_path('css/portfolio.css')) }}">
     <script defer src="{{ asset('js/portfolio.js') }}?v={{ @filemtime(public_path('js/portfolio.js')) }}"></script>
+<style>
+.site-legal-links { display:flex;flex-wrap:wrap;justify-content:center;gap:8px 20px;padding:12px 18px }
+.site-legal-links a { color:inherit;text-decoration:underline;text-underline-offset:3px }
+</style>
 </head>
 <body>
 @php
@@ -145,6 +149,13 @@
 </main>
 
 <footer class="site-footer">
+    <nav class="site-legal-links" aria-label="Legal and customer support">
+        <a href="{{ route('legal.privacy.en') }}">Privacy Policy</a>
+        <a href="{{ route('legal.terms.en') }}">Terms of Use</a>
+        <a href="{{ route('legal.refund.en') }}">Refund Policy</a>
+        <a href="{{ route('legal.cancellation.en') }}">Cancellation Policy</a>
+        <a href="{{ route('legal.contact.en') }}">Contact</a>
+    </nav>
     <p class="footer-copy">© {{ date('Y') }} Maik Cat. All rights reserved.</p>
 </footer>
 </body>

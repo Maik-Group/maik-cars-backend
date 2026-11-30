@@ -163,6 +163,8 @@
             overflow-wrap: anywhere;
         }
 
+        .legal-doc-nav { display:flex;flex-wrap:wrap;justify-content:center;gap:7px 20px;margin-bottom:12px; }
+        .legal-doc-nav a { color:inherit;text-decoration:underline;text-underline-offset:3px; }
         footer {
             color: var(--muted);
             text-align: center;
@@ -213,6 +215,15 @@
 </main>
 
 <footer>
+
+    @php($legalLang = ($lang ?? 'en') === 'ar' ? 'ar' : 'en')
+    <nav class="legal-doc-nav" aria-label="Legal and support links">
+        <a href="{{ route('legal.privacy.'.$legalLang) }}">{{ $legalLang === 'ar' ? 'الخصوصية' : 'Privacy' }}</a>
+        <a href="{{ route('legal.terms.'.$legalLang) }}">{{ $legalLang === 'ar' ? 'شروط الاستخدام' : 'Terms' }}</a>
+        <a href="{{ route('legal.refund.'.$legalLang) }}">{{ $legalLang === 'ar' ? 'الاسترداد' : 'Refunds' }}</a>
+        <a href="{{ route('legal.cancellation.'.$legalLang) }}">{{ $legalLang === 'ar' ? 'الإلغاء' : 'Cancellation' }}</a>
+        <a href="{{ route('legal.contact.'.$legalLang) }}">{{ $legalLang === 'ar' ? 'التواصل' : 'Contact' }}</a>
+    </nav>
     &copy; {{ now()->year }} {{ config('legal.brand_name', 'Maik Cat') }}. {{ $rightsText ?? 'All rights reserved.' }}
 </footer>
 </body>

@@ -61,3 +61,21 @@ Route::view('/privacy-policy/ar', 'legal.privacy-policy-ar')->name('legal.privac
 Route::redirect('/terms-of-use', '/terms-of-use/en');
 Route::view('/terms-of-use/en', 'legal.terms-of-use-en')->name('legal.terms.en');
 Route::view('/terms-of-use/ar', 'legal.terms-of-use-ar')->name('legal.terms.ar');
+
+// Public bilingual payment, cancellation and support policies.
+Route::redirect('/terms-of-service', '/terms-of-use/en');
+Route::redirect('/terms-of-service/en', '/terms-of-use/en');
+Route::redirect('/terms-of-service/ar', '/terms-of-use/ar');
+
+Route::redirect('/refund-policy', '/refund-policy/en');
+Route::view('/refund-policy/en', 'legal.public-policy', ['type' => 'refund', 'locale' => 'en'])->name('legal.refund.en');
+Route::view('/refund-policy/ar', 'legal.public-policy', ['type' => 'refund', 'locale' => 'ar'])->name('legal.refund.ar');
+
+Route::redirect('/cancellation-policy', '/cancellation-policy/en');
+Route::view('/cancellation-policy/en', 'legal.public-policy', ['type' => 'cancellation', 'locale' => 'en'])->name('legal.cancellation.en');
+Route::view('/cancellation-policy/ar', 'legal.public-policy', ['type' => 'cancellation', 'locale' => 'ar'])->name('legal.cancellation.ar');
+
+Route::redirect('/contact', '/contact/en');
+Route::view('/contact/en', 'legal.public-policy', ['type' => 'contact', 'locale' => 'en'])->name('legal.contact.en');
+Route::view('/contact/ar', 'legal.public-policy', ['type' => 'contact', 'locale' => 'ar'])->name('legal.contact.ar');
+

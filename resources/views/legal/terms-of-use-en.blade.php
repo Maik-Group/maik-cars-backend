@@ -105,6 +105,11 @@
         <p>These Terms are governed by the laws of {{ config('legal.jurisdiction') }}, without regard to conflict-of-law rules.</p>
     @endif
 
+
+    <h2>17. Paid plans, credits and billing</h2>
+    <p>Maik Cat sells digital access and credits, not physical catalytic converters. Selected offers display prices in the offered currency (such as EUR or USD), the included credits and term, and whether the plan renews. A one-time top-up does not renew automatically. Credits are access units and not withdrawable cash.</p>
+    <p>For payments and eligibility, see our <a href="{{ route('legal.refund.en') }}">Refund Policy</a> and <a href="{{ route('legal.cancellation.en') }}">Cancellation Policy</a>. Mandatory consumer rights remain applicable.</p>
+
     <div class="contact-card">
         <h2>Contact</h2>
         <p>Questions about these Terms may be sent to the support contact published in the application.</p>

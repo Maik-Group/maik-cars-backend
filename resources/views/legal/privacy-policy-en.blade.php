@@ -107,6 +107,10 @@
     <h2>12. Policy changes</h2>
     <p>We may update this Privacy Policy to reflect changes in the Service, law, or data practices. The effective date at the top will be updated. Material changes may also be communicated through the Service.</p>
 
+
+    <h2>13. Payments and billing</h2>
+    <p>Where paid features are available, Stripe or an applicable app-store provider may process payments. We may retain payment references, amounts, currencies, purchased offers, invoices, refund status, and audit records. Payment providers process card details under their own policies; Maik Cat does not need to store full card numbers or card security codes. Billing records may be kept when needed for service delivery, accounting and legal obligations.</p>
+
     <div class="contact-card">
         <h2>Contact and privacy requests</h2>
         <p>Use the support contact published in the application for privacy questions or data requests.</p>
