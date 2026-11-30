@@ -6,8 +6,8 @@ use App\Filament\Resources\BillingPlanPrices\Pages\CreateBillingPlanPrice;
 use App\Filament\Resources\BillingPlanPrices\Pages\ListBillingPlanPrices;
 use App\Filament\Support\CurrencyOfferPricing;
 use App\Models\BillingPlanPrice;
+use App\Services\Subscriptions\StripeOfferCatalogService;
 use Filament\Actions\Action;
-use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
@@ -37,11 +37,13 @@ class BillingPlanPriceResource extends Resource
         // One row per package, not one row per currency or historical revision.
         return parent::getEloquentQuery()->where('kind', 'topup')
             ->where('environment', config('stripe_billing.environment'))
+            ->whereNull('billing_plan_prices.retired_at')
             ->whereRaw('billing_plan_prices.id = (
                 SELECT b2.id FROM billing_plan_prices AS b2
                 WHERE b2.environment = billing_plan_prices.environment
                 AND b2.offer_key = billing_plan_prices.offer_key
                 AND b2.kind = billing_plan_prices.kind
+                AND b2.retired_at IS NULL
                 ORDER BY b2.revision DESC, b2.id DESC LIMIT 1
             )');
     }
@@ -78,55 +80,19 @@ class BillingPlanPriceResource extends Resource
                 ->state(fn (BillingPlanPrice $record): string => CurrencyOfferPricing::display($record->offer_key, 'EUR')),
             TextColumn::make('price_usd')->label('USD price')
                 ->state(fn (BillingPlanPrice $record): string => CurrencyOfferPricing::display($record->offer_key, 'USD')),
-            TextColumn::make('package_status')->label('Status')
-                ->state(fn (BillingPlanPrice $record): string => self::hasActivePublished($record->offer_key)
-                    ? 'Available' : 'Unavailable')
-                ->badge(),
         ])->defaultSort('created_at', 'desc')->recordActions([
-            Action::make('editPrices')->label('Edit')->icon('heroicon-o-pencil-square')
-                ->fillForm(fn (BillingPlanPrice $record): array => [
-                    'name' => $record->name,
-                    'credits' => $record->credits,
-                    ...CurrencyOfferPricing::fieldValues($record->offer_key),
-                ])->form([
-                    Section::make('Package details')->columns(2)->schema([
-                        TextInput::make('name')->label('Package name')->required()->maxLength(255),
-                        TextInput::make('credits')->label('Credits')->required()->integer()->minValue(1),
-                    ]),
-                    CurrencyOfferPricing::section(),
-                ])
-                ->action(function (BillingPlanPrice $record, array $data): void {
-                    CurrencyOfferPricing::save(
-                        auth()->user(), $record->offer_key, 'topup',
-                        (string) $data['name'], (int) $data['credits'], null, null, $data
-                    );
-                }),
-            ActionGroup::make([
-                Action::make('retireEur')->label('Retire EUR')->color('danger')->requiresConfirmation()
-                    ->visible(fn (BillingPlanPrice $record): bool => self::activePublished($record->offer_key, 'EUR') !== null)
-                    ->action(fn (BillingPlanPrice $record) => CurrencyOfferPricing::retireCurrency(
-                        auth()->user(), $record->offer_key, 'EUR'
-                    )),
-                Action::make('retireUsd')->label('Retire USD')->color('danger')->requiresConfirmation()
-                    ->visible(fn (BillingPlanPrice $record): bool => self::activePublished($record->offer_key, 'USD') !== null)
-                    ->action(fn (BillingPlanPrice $record) => CurrencyOfferPricing::retireCurrency(
-                        auth()->user(), $record->offer_key, 'USD'
-                    )),
-            ])->label('More')->icon('heroicon-o-ellipsis-horizontal'),
+            Action::make('deletePackage')
+                ->label('Delete')
+                ->icon('heroicon-o-trash')
+                ->color('danger')
+                ->requiresConfirmation()
+                ->modalHeading('Delete credit package?')
+                ->modalDescription('This removes the package and all its prices from the catalog. Existing purchases and credits are preserved.')
+                ->action(fn (BillingPlanPrice $record) => app(StripeOfferCatalogService::class)->deleteCreditPackage(
+                    auth()->user(), $record->offer_key, 'Deleted credit package from admin'
+                ))
+                ->successNotificationTitle('Credit package deleted'),
         ]);
-    }
-
-    private static function hasActivePublished(string $key): bool
-    {
-        return self::activePublished($key, 'EUR') !== null || self::activePublished($key, 'USD') !== null;
-    }
-
-    private static function activePublished(string $key, string $currency): ?BillingPlanPrice
-    {
-        return BillingPlanPrice::query()->where('environment', config('stripe_billing.environment'))
-            ->where('kind', 'topup')->where('offer_key', $key)->where('currency', $currency)
-            ->whereNotNull('published_at')->whereNull('retired_at')
-            ->orderByDesc('revision')->first();
     }
 
     public static function getPages(): array

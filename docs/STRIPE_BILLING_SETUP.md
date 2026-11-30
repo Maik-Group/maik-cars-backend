@@ -21,7 +21,10 @@ Subscription enforcement and purchase logic have the same behavior in Stripe tes
 2. Save catalog prices in the admin forms. Stripe product and price identifiers are
    assigned automatically; no separate publish action is required. Historical
    verified price snapshots remain immutable. Re-save a pre-existing unverified
-   offer to synchronize it; until then, it is not available for checkout. If
+   subscription offer to synchronize it; until then, it is not available for checkout.
+   Credit packages support Create and Delete only. Delete retires every currency
+   and revision in the configured Stripe environment, preserving all historical
+   purchases. Recreate a removed package with the same code to assign new prices. If
    synchronization fails, the local changes roll back. Retrying the same price
    reuses its remote lookup identity.
 3. Register raw-body webhook `POST /api/v1/billing/stripe/webhook` in the

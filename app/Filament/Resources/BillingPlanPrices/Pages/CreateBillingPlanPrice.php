@@ -18,7 +18,9 @@ class CreateBillingPlanPrice extends CreateRecord
     protected function handleRecordCreation(array $data): Model
     {
         Validator::make($data, [
-            'offer_key' => ['required', 'alpha_dash', 'max:100', Rule::unique('billing_plan_prices', 'offer_key')->where('environment', config('stripe_billing.environment'))],
+            'offer_key' => ['required', 'alpha_dash', 'max:100', Rule::unique('billing_plan_prices', 'offer_key')
+                ->where('environment', config('stripe_billing.environment'))
+                ->where(fn ($query) => $query->whereNull('retired_at')->orWhere('kind', '!=', 'topup'))],
             'price_eur' => ['required_without:price_usd', 'nullable', 'numeric', 'decimal:0,2', 'gt:0', 'max:99999999'],
             'price_usd' => ['required_without:price_eur', 'nullable', 'numeric', 'decimal:0,2', 'gt:0', 'max:99999999'],
         ])->validate();

@@ -138,6 +138,26 @@ class StripeOfferCatalogService
         });
     }
 
+    /**
+     * Remove all revisions of a credit package from this environment's
+     * catalog without deleting immutable prices or historical orders.
+     */
+    public function deleteCreditPackage(User $actor, string $key, string $reason): void
+    {
+        $this->authorize($actor, $reason);
+
+        DB::transaction(function () use ($actor, $key, $reason): void {
+            $offers = BillingPlanPrice::query()
+                ->where('environment', config('stripe_billing.environment'))
+                ->where('offer_key', $key)->where('kind', 'topup')
+                ->whereNull('retired_at')->orderBy('id')->lockForUpdate()->get();
+            foreach ($offers as $offer) {
+                $offer->forceFill(['retired_at' => now()])->save();
+                $this->audit($actor, $offer, 'delete_credit_package', $reason);
+            }
+        });
+    }
+
     private function authorize(User $actor, string $reason): void
     {
         if (! $actor->is_active) {

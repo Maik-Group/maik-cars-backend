@@ -4,14 +4,20 @@ use App\Filament\Pages\SubscriptionDiagnostics;
 use App\Filament\Resources\BillingAgreements\BillingAgreementResource;
 use App\Filament\Resources\BillingPlanPrices\BillingPlanPriceResource;
 use App\Filament\Resources\BillingPlanPrices\Pages\CreateBillingPlanPrice;
+use App\Filament\Resources\BillingPlanPrices\Pages\ListBillingPlanPrices;
 use App\Filament\Resources\SubscriptionAuditLogs\SubscriptionAuditLogResource;
 use App\Filament\Resources\SubscriptionEntitlements\SubscriptionEntitlementResource;
 use App\Filament\Resources\SubscriptionPlans\Schemas\SubscriptionPlanForm;
 use App\Filament\Resources\SubscriptionPlans\SubscriptionPlanResource;
 use App\Models\BillingAgreement;
+use App\Models\BillingPlanPrice;
+use App\Models\SubscriptionAuditLog;
 use App\Models\PlanStoreProduct;
 use App\Models\SubscriptionPlan;
 use App\Models\User;
+use App\Services\Subscriptions\StripeBillingGateway;
+use App\Services\Subscriptions\StripeCheckoutService;
+use App\Services\Subscriptions\StripeOfferCatalogService;
 use App\Services\Subscriptions\SubscriptionCatalogService;
 use Database\Seeders\RolesAndPermissionsSeeder;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -78,6 +84,79 @@ test('credit package creation stores the display price as minor units and uses a
         'offer_key' => 'credits-50', 'kind' => 'topup', 'credits' => 50,
         'amount_minor' => 1399, 'currency' => 'USD', 'terms_version' => 'v1', 'stripe_price_id' => 'price_usd',
     ]);
+});
+
+
+test('credit package list has only create and delete and preserves history on deletion', function (): void {
+    config(['stripe_billing.environment' => 'sandbox', 'stripe_billing.secret_key' => 'sk_test_fake']);
+    $actor = User::factory()->create(['is_active' => true]);
+    $actor->assignRole('super_admin');
+    $this->actingAs($actor);
+    $catalog = app(StripeOfferCatalogService::class);
+    $gateway = Mockery::mock(StripeBillingGateway::class);
+    $attributes = [
+        'offer_key' => 'credits-remove', 'environment' => 'sandbox',
+        'kind' => 'topup', 'name' => '100 Extra Credits', 'duration_months' => null,
+        'credits' => 100, 'terms_version' => 'v1',
+    ];
+    $offers = collect();
+    foreach ([1 => ['USD', 2499], 2 => ['EUR', 3000], 3 => ['USD', 2599]] as $revision => [$currency, $amount]) {
+        $offer = $catalog->createDraft($actor, [
+            ...$attributes, 'revision' => $revision, 'currency' => $currency, 'amount_minor' => $amount,
+            'stripe_product_id' => 'prod_delete_'.$revision, 'stripe_price_id' => 'price_delete_'.$revision,
+        ], 'Existing package');
+        if ($revision < 3) {
+            $gateway->shouldReceive('price')->once()->with('price_delete_'.$revision)->andReturn([
+                'id' => 'price_delete_'.$revision, 'product' => 'prod_delete_'.$revision, 'active' => true,
+                'currency' => strtolower($currency), 'unit_amount' => $amount, 'type' => 'one_time', 'recurring' => null,
+            ]);
+            $offer = $catalog->verifyAndPublish($actor, $offer, 'Existing price', $gateway);
+        }
+        $offers->push($offer);
+    }
+    $otherEnvironment = $catalog->createDraft($actor, [
+        ...$attributes, 'revision' => 1, 'environment' => 'production', 'currency' => 'USD', 'amount_minor' => 2499,
+    ], 'Other environment');
+    $otherPackage = $catalog->createDraft($actor, [
+        ...$attributes, 'offer_key' => 'credits-keep', 'revision' => 1, 'currency' => 'USD', 'amount_minor' => 999,
+    ], 'Other package');
+
+    $record = $offers->last();
+    $snapshots = $offers->mapWithKeys(fn (BillingPlanPrice $offer) => [$offer->id => $offer->offer_snapshot]);
+    expect(app(StripeCheckoutService::class)->catalog()['topUps'])->toHaveCount(2);
+    Livewire::test(ListBillingPlanPrices::class)
+        ->assertTableColumnDoesNotExist('package_status')
+        ->assertTableActionDoesNotExist('editPrices')
+        ->assertTableActionDoesNotExist('retireEur')
+        ->assertTableActionDoesNotExist('retireUsd')
+        ->assertCanSeeTableRecords([$record, $otherPackage])
+        ->callTableAction('deletePackage', $record)
+        ->assertCanNotSeeTableRecords([$record])
+        ->assertCanSeeTableRecords([$otherPackage]);
+
+    foreach ($offers as $offer) {
+        expect($offer->fresh()->retired_at)->not->toBeNull()
+            ->and($offer->fresh()->offer_snapshot)->toBe($snapshots[$offer->id])
+            ->and($offer->fresh()->checkoutEligible())->toBeFalse();
+    }
+    expect($otherEnvironment->fresh()->retired_at)->toBeNull()
+        ->and($otherPackage->fresh()->retired_at)->toBeNull()
+        ->and(app(StripeCheckoutService::class)->catalog()['topUps'])->toBe([])
+        ->and(SubscriptionAuditLog::query()->where('action', 'delete_credit_package')->count())->toBe(3);
+    $other = User::factory()->create(['is_active' => true]);
+    expect(fn () => $catalog->deleteCreditPackage($other, 'credits-keep', 'Unauthorized'))->toThrow(AuthorizationException::class);
+
+    $gateway->shouldReceive('provisionAdminOfferPrice')->once()->andReturnUsing(fn (BillingPlanPrice $offer) => [
+        'id' => 'price_recreated', 'product' => 'prod_recreated', 'active' => true, 'livemode' => false,
+        'currency' => 'usd', 'unit_amount' => $offer->amount_minor, 'type' => 'one_time', 'recurring' => null,
+    ]);
+    app()->instance(StripeBillingGateway::class, $gateway);
+    Livewire::test(CreateBillingPlanPrice::class)
+        ->fillForm(['name' => '100 Extra Credits', 'offer_key' => 'credits-remove', 'credits' => 100, 'price_usd' => '29.99'])
+        ->call('create')->assertHasNoFormErrors();
+    $new = BillingPlanPrice::query()->where('environment', 'sandbox')->where('offer_key', 'credits-remove')->whereNull('retired_at')->sole();
+    expect($new->revision)->toBe(4)->and($new->checkoutEligible())->toBeTrue()
+        ->and($new->amount_minor)->toBe(2999);
 });
 
 test('hidden subscription fields keep valid defaults and preserve existing legacy values', function (): void {
