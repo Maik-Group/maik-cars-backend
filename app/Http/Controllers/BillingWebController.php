@@ -85,10 +85,11 @@ class BillingWebController extends Controller
     {
         abort_unless($request->user()?->is_active, 403);
         abort_unless($billing->environment() === 'sandbox', 403, 'WEB_CHECKOUT_NOT_APPROVED');
-        $catalog = $billing->catalogFor($request->user());
-
         $selectedKind = (string) $request->query('kind', '');
         $selectedPrice = (int) $request->query('priceVersionId', 0);
+        $currency = BillingPlanPrice::query()->whereKey($selectedPrice)
+            ->where('environment', $billing->environment())->where('kind', $selectedKind)->value('currency');
+        $catalog = $billing->catalogFor($request->user(), $currency ?? 'USD');
 
         return response()->view('billing.shop', compact('catalog', 'selectedKind', 'selectedPrice'))
             ->header('Cache-Control', 'private, no-store');

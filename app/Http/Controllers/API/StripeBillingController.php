@@ -22,9 +22,12 @@ use Throwable;
 
 class StripeBillingController extends Controller
 {
-    public function plans(StripeCheckoutService $billing): JsonResponse
+    public function plans(Request $request, StripeCheckoutService $billing): JsonResponse
     {
-        return response()->json(['data' => $billing->catalogFor(auth('sanctum')->user())])->header('Cache-Control', 'private, no-store');
+        $data = $request->validate(['currency' => ['sometimes', 'required', Rule::in(['USD', 'EUR'])]]);
+
+        return response()->json(['data' => $billing->catalogFor(auth('sanctum')->user(), $data['currency'] ?? 'USD')])
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function checkout(Request $request, StripeCheckoutService $billing): JsonResponse

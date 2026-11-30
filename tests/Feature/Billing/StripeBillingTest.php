@@ -140,6 +140,54 @@ it('keeps Stripe checkout closed by default and makes catalog reading side-effec
         ->and(CreditGrant::query()->count())->toBe(0);
 });
 
+it('returns only the selected currency for subscriptions and eligible credit packages', function (): void {
+    $offers = [];
+    foreach (['USD', 'EUR'] as $currency) {
+        foreach (['subscription', 'topup'] as $kind) {
+            foreach ($currency === 'USD' ? [1, 2] : [3, 4] as $revision) {
+                $offers[$currency][$kind] = BillingPlanPrice::query()->create([
+                    'offer_key' => 'currency-test-'.$kind, 'revision' => $revision,
+                    'environment' => 'sandbox', 'kind' => $kind, 'name' => 'Currency test '.$kind,
+                    'duration_months' => $kind === 'subscription' ? 1 : null, 'credits' => 30,
+                    'currency' => $currency, 'amount_minor' => ($currency === 'USD' ? 999 : 1000) + $revision,
+                    'terms_version' => 'v1', 'offer_snapshot' => [],
+                    'stripe_product_id' => 'prod_'.$currency.$kind,
+                    'stripe_price_id' => 'price_'.$currency.$kind.$revision,
+                    'verified_at' => now(), 'published_at' => now(),
+                ]);
+            }
+        }
+    }
+
+    $this->getJson('/api/v1/billing/plans')->assertOk()
+        ->assertJsonCount(1, 'data.subscriptions')
+        ->assertJsonPath('data.subscriptions.0.priceVersionId', $offers['USD']['subscription']->id)
+        ->assertJsonPath('data.topUps', []);
+    $user = User::factory()->create(['is_active' => true]);
+    Sanctum::actingAs($user);
+    $this->getJson('/api/v1/billing/plans?currency=EUR')->assertOk()
+        ->assertJsonPath('data.topUps', []);
+    giveActiveBillingPlan($user);
+    foreach (['USD', 'EUR'] as $currency) {
+        $this->getJson('/api/v1/billing/plans?currency='.$currency)->assertOk()
+            ->assertJsonCount(1, 'data.subscriptions')
+            ->assertJsonCount(1, 'data.topUps')
+            ->assertJsonPath('data.subscriptions.0.currency', $currency)
+            ->assertJsonPath('data.subscriptions.0.priceVersionId', $offers[$currency]['subscription']->id)
+            ->assertJsonPath('data.subscriptions.0.amountMinor', $offers[$currency]['subscription']->amount_minor)
+            ->assertJsonPath('data.topUps.0.currency', $currency)
+            ->assertJsonPath('data.topUps.0.priceVersionId', $offers[$currency]['topup']->id);
+    }
+    $this->getJson('/api/v1/billing/plans?currency=GBP')->assertUnprocessable();
+    expect(BillingOrder::count())->toBe(0);
+});
+
+it('does not substitute another currency when a requested offer is unavailable', function (): void {
+    stripeOffer('subscription', 1);
+    $this->getJson('/api/v1/billing/plans?currency=EUR')->assertOk()
+        ->assertJsonPath('data.subscriptions', []);
+});
+
 it('disables checkout when a signed webhook secret is missing', function (): void {
     stripeOffer();
     config()->set('stripe_billing.return_url', 'https://example.test/billing/return');

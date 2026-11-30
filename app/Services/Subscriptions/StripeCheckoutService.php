@@ -79,9 +79,16 @@ class StripeCheckoutService
         ];
     }
 
-    public function catalogFor(?User $user): array
+    public function catalogFor(?User $user, string $currency = 'USD'): array
     {
         $catalog = $this->catalog();
+        // Keep the complete internal catalog, but expose only the requested
+        // currency to customers. Never substitute or convert another price.
+        foreach (['subscriptions', 'topUps'] as $kind) {
+            $catalog[$kind] = array_values(array_filter(
+                $catalog[$kind], static fn (array $offer): bool => $offer['currency'] === $currency
+            ));
+        }
         if (! $user || ! ActiveBillingPlan::endsAt($user, $catalog['environment'])) {
             $catalog['topUps'] = [];
         }
