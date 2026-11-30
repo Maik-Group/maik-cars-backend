@@ -73,7 +73,9 @@ class BillingPlanPriceResource extends Resource
             Section::make('Credit package')
                 ->columns(2)->schema([
                     TextInput::make('name')->label('Package name')->required()->maxLength(255),
-                    TextInput::make('offer_key')->label('Package code')->required()->alphaDash()->maxLength(100)->disabled($record !== null),
+                    ...($record === null ? [
+                        TextInput::make('offer_key')->label('Package code')->required()->alphaDash()->maxLength(100),
+                    ] : []),
                     TextInput::make('credits')->label('Number of credits')->numeric()->integer()->minValue(1)->required(),
                 ]),
             CurrencyOfferPricing::section(
@@ -101,7 +103,7 @@ class BillingPlanPriceResource extends Resource
                 ->modalSubmitActionLabel('Save changes')
                 ->schema(fn (?BillingPlanPrice $record): array => static::packageFields($record))
                 ->fillForm(fn (BillingPlanPrice $record): array => [
-                    ...$record->only(['name', 'offer_key', 'credits']),
+                    ...$record->only(['name', 'credits']),
                     ...CurrencyOfferPricing::fieldValues($record->offer_key),
                 ])
                 ->action(function (BillingPlanPrice $record, array $data, Action $action): void {

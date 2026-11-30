@@ -111,6 +111,8 @@ test('credit package edit preloads both prices and publishes new revisions witho
     Livewire::test(ListBillingPlanPrices::class)
         ->assertTableActionExists('editPackage')
         ->mountTableAction('editPackage', $record)
+        ->assertFormFieldDoesNotExist('offer_key')
+        ->assertDontSee('Package code')
         ->assertTableActionDataSet(['name' => '10 Credits', 'credits' => 10,
             'price_eur' => '4.50', 'price_usd' => '4.99'])
         ->setTableActionData(['name' => '20 Credits', 'credits' => 20,
