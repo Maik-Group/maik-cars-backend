@@ -22,7 +22,11 @@ Subscription enforcement and purchase logic have the same behavior in Stripe tes
    assigned automatically; no separate publish action is required. Historical
    verified price snapshots remain immutable. Re-save a pre-existing unverified
    subscription offer to synchronize it; until then, it is not available for checkout.
-   Credit packages support Create and Delete only. Delete retires every currency
+   Credit packages support Create, Edit and Delete. Edit preloads both currency
+   amounts, permits changes to the name, credit quantity and prices, and retains
+   the package code. Existing configured currencies must retain a price; a
+   missing currency can be added. Saving publishes verified revisions for changed
+   prices or terms and synchronizes unverified offers. Delete retires every currency
    and revision in the configured Stripe environment, preserving all historical
    purchases. Recreate a removed package with the same code to assign new prices. If
    synchronization fails, the local changes roll back. Retrying the same price

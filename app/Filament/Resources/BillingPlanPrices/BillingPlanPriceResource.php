@@ -15,6 +15,8 @@ use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 class BillingPlanPriceResource extends Resource
 {
@@ -60,15 +62,25 @@ class BillingPlanPriceResource extends Resource
 
     public static function form(Schema $schema): Schema
     {
-        return $schema->components([
+        return $schema->components(static::packageFields());
+    }
+
+    private static function packageFields(?BillingPlanPrice $record = null): array
+    {
+        $prices = $record ? CurrencyOfferPricing::fieldValues($record->offer_key) : [];
+
+        return [
             Section::make('Credit package')
                 ->columns(2)->schema([
                     TextInput::make('name')->label('Package name')->required()->maxLength(255),
-                    TextInput::make('offer_key')->label('Package code')->required()->alphaDash()->maxLength(100),
+                    TextInput::make('offer_key')->label('Package code')->required()->alphaDash()->maxLength(100)->disabled($record !== null),
                     TextInput::make('credits')->label('Number of credits')->numeric()->integer()->minValue(1)->required(),
                 ]),
-            CurrencyOfferPricing::section(),
-        ]);
+            CurrencyOfferPricing::section(
+                isset($prices['price_eur']),
+                isset($prices['price_usd']),
+            ),
+        ];
     }
 
     public static function table(Table $table): Table
@@ -81,6 +93,34 @@ class BillingPlanPriceResource extends Resource
             TextColumn::make('price_usd')->label('USD price')
                 ->state(fn (BillingPlanPrice $record): string => CurrencyOfferPricing::display($record->offer_key, 'USD')),
         ])->defaultSort('created_at', 'desc')->recordActions([
+            Action::make('editPackage')
+                ->label('Edit')
+                ->icon('heroicon-o-pencil-square')
+                ->authorize(fn (): bool => static::canViewAny() && auth()->user()->is_active)
+                ->modalHeading('Edit credit package')
+                ->modalSubmitActionLabel('Save changes')
+                ->schema(fn (?BillingPlanPrice $record): array => static::packageFields($record))
+                ->fillForm(fn (BillingPlanPrice $record): array => [
+                    ...$record->only(['name', 'offer_key', 'credits']),
+                    ...CurrencyOfferPricing::fieldValues($record->offer_key),
+                ])
+                ->action(function (BillingPlanPrice $record, array $data, Action $action): void {
+                    $prices = CurrencyOfferPricing::fieldValues($record->offer_key);
+                    Validator::make($data, [
+                        'name' => ['required', 'string', 'max:255'],
+                        'credits' => ['required', 'integer', 'min:1'],
+                        'price_eur' => [Rule::requiredIf(isset($prices['price_eur'])), 'required_without:price_usd', 'nullable', 'numeric', 'decimal:0,2', 'gt:0', 'max:99999999'],
+                        'price_usd' => [Rule::requiredIf(isset($prices['price_usd'])), 'required_without:price_eur', 'nullable', 'numeric', 'decimal:0,2', 'gt:0', 'max:99999999'],
+                    ])->validate();
+
+                    CurrencyOfferPricing::save(
+                        auth()->user(), $record->offer_key, 'topup', $data['name'],
+                        (int) $data['credits'], null, null, $data, $record->terms_version
+                    );
+
+                    $action->success();
+                })
+                ->successNotificationTitle('Credit package updated'),
             Action::make('deletePackage')
                 ->label('Delete')
                 ->icon('heroicon-o-trash')

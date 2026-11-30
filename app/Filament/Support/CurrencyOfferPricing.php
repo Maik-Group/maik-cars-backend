@@ -15,12 +15,12 @@ use Illuminate\Validation\ValidationException;
 
 class CurrencyOfferPricing
 {
-    public static function section(): Section
+    public static function section(bool $requireEur = false, bool $requireUsd = false): Section
     {
         return Section::make('Prices · EUR and USD')
             ->columns(2)->schema([
-                TextInput::make('price_eur')->label('Price (EUR €)')->numeric()->step(0.01)->minValue(0.01),
-                TextInput::make('price_usd')->label('Price (USD $)')->numeric()->step(0.01)->minValue(0.01),
+                TextInput::make('price_eur')->label('Price (EUR €)')->numeric()->step(0.01)->minValue(0.01)->required($requireEur),
+                TextInput::make('price_usd')->label('Price (USD $)')->numeric()->step(0.01)->minValue(0.01)->required($requireUsd),
             ]);
     }
 

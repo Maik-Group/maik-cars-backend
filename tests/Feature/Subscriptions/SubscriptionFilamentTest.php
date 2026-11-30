@@ -87,7 +87,57 @@ test('credit package creation stores the display price as minor units and uses a
 });
 
 
-test('credit package list has only create and delete and preserves history on deletion', function (): void {
+test('credit package edit preloads both prices and publishes new revisions without changing history', function (): void {
+    config(['stripe_billing.environment' => 'sandbox', 'stripe_billing.secret_key' => 'sk_test_fake']);
+    $actor = User::factory()->create(['is_active' => true]);
+    $actor->assignRole('super_admin');
+    $this->actingAs($actor);
+    $gateway = Mockery::mock(StripeBillingGateway::class);
+    $gateway->shouldReceive('provisionAdminOfferPrice')->times(4)->andReturnUsing(function (BillingPlanPrice $offer): array {
+        return [
+            'id' => 'price_edit_'.$offer->revision, 'product' => 'prod_edit_'.$offer->revision,
+            'active' => true, 'currency' => strtolower($offer->currency),
+            'unit_amount' => $offer->amount_minor, 'livemode' => false, 'type' => 'one_time', 'recurring' => null,
+        ];
+    });
+    app()->instance(StripeBillingGateway::class, $gateway);
+    Livewire::test(CreateBillingPlanPrice::class)
+        ->fillForm(['name' => '10 Credits', 'offer_key' => 'credits-edit', 'credits' => 10,
+            'price_eur' => '4.50', 'price_usd' => '4.99'])
+        ->call('create')->assertHasNoFormErrors();
+
+    $originals = BillingPlanPrice::query()->where('offer_key', 'credits-edit')->orderBy('revision')->get();
+    $record = $originals->last();
+    Livewire::test(ListBillingPlanPrices::class)
+        ->assertTableActionExists('editPackage')
+        ->mountTableAction('editPackage', $record)
+        ->assertTableActionDataSet(['name' => '10 Credits', 'credits' => 10,
+            'price_eur' => '4.50', 'price_usd' => '4.99'])
+        ->setTableActionData(['name' => '20 Credits', 'credits' => 20,
+            'price_eur' => '', 'price_usd' => '6.99'])
+        ->callMountedTableAction()->assertHasTableActionErrors(['price_eur' => 'required']);
+    expect(BillingPlanPrice::query()->where('offer_key', 'credits-edit')->count())->toBe(2);
+
+    Livewire::test(ListBillingPlanPrices::class)
+        ->callTableAction('editPackage', $record, data: [
+            'name' => '20 Credits', 'credits' => 20, 'price_eur' => '6.50', 'price_usd' => '6.99',
+        ])->assertHasNoTableActionErrors();
+
+    foreach ($originals as $original) {
+        expect($original->fresh()->offer_snapshot)->toBe($original->offer_snapshot)
+            ->and($original->fresh()->amount_minor)->toBe($original->amount_minor);
+    }
+    $offers = collect(app(StripeCheckoutService::class)->catalog()['topUps'])->keyBy('currency');
+    expect($offers['EUR'])->toMatchArray(['name' => '20 Credits', 'credits' => 20, 'amountMinor' => 650])
+        ->and($offers['USD'])->toMatchArray(['name' => '20 Credits', 'credits' => 20, 'amountMinor' => 699]);
+    expect(BillingPlanPrice::query()->where('offer_key', 'credits-edit')->count())->toBe(4);
+    $latest = BillingPlanPriceResource::getEloquentQuery()->sole();
+    Livewire::test(ListBillingPlanPrices::class)
+        ->assertCanSeeTableRecords([$latest])
+        ->assertCanNotSeeTableRecords([$record]);
+});
+
+test('credit package list retains create, edit and delete and preserves history on deletion', function (): void {
     config(['stripe_billing.environment' => 'sandbox', 'stripe_billing.secret_key' => 'sk_test_fake']);
     $actor = User::factory()->create(['is_active' => true]);
     $actor->assignRole('super_admin');
