@@ -8,7 +8,6 @@ use App\Filament\Support\CurrencyOfferPricing;
 use App\Models\BillingPlanPrice;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
-use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Section;
@@ -60,19 +59,13 @@ class BillingPlanPriceResource extends Resource
     public static function form(Schema $schema): Schema
     {
         return $schema->components([
-            Section::make('Credit package')->description('Create a one-time credit purchase. The price must match the Stripe one-time price.')
+            Section::make('Credit package')
                 ->columns(2)->schema([
                     TextInput::make('name')->label('Package name')->required()->maxLength(255),
                     TextInput::make('offer_key')->label('Package code')->required()->alphaDash()->maxLength(100),
                     TextInput::make('credits')->label('Number of credits')->numeric()->integer()->minValue(1)->required(),
-                    TextInput::make('price')->label('Price')->numeric()->step(0.01)->minValue(0.01)->required(),
-                    Select::make('currency')->options(['EUR' => 'EUR (€)', 'USD' => 'USD ($)'])->default('EUR')->required(),
                 ]),
-            Section::make('Stripe checkout')->description('Use the IDs of a one-time Stripe product and price. Publishing verifies the amount and currency.')
-                ->columns(2)->schema([
-                    TextInput::make('stripe_product_id')->label('Stripe Product ID')->required()->maxLength(255),
-                    TextInput::make('stripe_price_id')->label('Stripe Price ID')->required()->maxLength(255),
-                ]),
+            CurrencyOfferPricing::section(),
         ]);
     }
 
@@ -87,7 +80,7 @@ class BillingPlanPriceResource extends Resource
                 ->state(fn (BillingPlanPrice $record): string => CurrencyOfferPricing::display($record->offer_key, 'USD')),
             TextColumn::make('package_status')->label('Status')
                 ->state(fn (BillingPlanPrice $record): string => self::hasActivePublished($record->offer_key)
-                    ? 'Available' : (CurrencyOfferPricing::pending($record->offer_key, 'EUR') || CurrencyOfferPricing::pending($record->offer_key, 'USD') ? 'Draft' : 'Retired'))
+                    ? 'Available' : 'Unavailable')
                 ->badge(),
         ])->defaultSort('created_at', 'desc')->recordActions([
             Action::make('editPrices')->label('Edit')->icon('heroicon-o-pencil-square')
@@ -109,14 +102,6 @@ class BillingPlanPriceResource extends Resource
                     );
                 }),
             ActionGroup::make([
-                Action::make('publishEur')->label('Publish EUR')->icon('heroicon-o-check-badge')
-                    ->visible(fn (BillingPlanPrice $record): bool => CurrencyOfferPricing::pending($record->offer_key, 'EUR')?->stripe_price_id !== null)
-                    ->requiresConfirmation()
-                    ->action(fn (BillingPlanPrice $record) => CurrencyOfferPricing::publish(auth()->user(), $record->offer_key, 'EUR')),
-                Action::make('publishUsd')->label('Publish USD')->icon('heroicon-o-check-badge')
-                    ->visible(fn (BillingPlanPrice $record): bool => CurrencyOfferPricing::pending($record->offer_key, 'USD')?->stripe_price_id !== null)
-                    ->requiresConfirmation()
-                    ->action(fn (BillingPlanPrice $record) => CurrencyOfferPricing::publish(auth()->user(), $record->offer_key, 'USD')),
                 Action::make('retireEur')->label('Retire EUR')->color('danger')->requiresConfirmation()
                     ->visible(fn (BillingPlanPrice $record): bool => self::activePublished($record->offer_key, 'EUR') !== null)
                     ->action(fn (BillingPlanPrice $record) => CurrencyOfferPricing::retireCurrency(

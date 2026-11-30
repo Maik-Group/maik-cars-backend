@@ -47,7 +47,7 @@ test('credit package page presents the simplified catalog', function (): void {
     $this->actingAs($actor);
 
     $this->get(BillingPlanPriceResource::getUrl('index'))->assertOk()->assertSee('Credit Packages');
-    $this->get(BillingPlanPriceResource::getUrl('create'))->assertOk()->assertSee('Number of credits')->assertSee('Price');
+    $this->get(BillingPlanPriceResource::getUrl('create'))->assertOk()->assertSee('Number of credits')->assertSee('Price (EUR')->assertSee('Price (USD')->assertDontSee('Stripe Product ID')->assertDontSee('Stripe Price ID');
 });
 
 test('credit package creation stores the display price as minor units and uses a one-time offer', function (): void {
@@ -55,16 +55,28 @@ test('credit package creation stores the display price as minor units and uses a
     $actor->assignRole('super_admin');
     $this->actingAs($actor);
 
+    config()->set('stripe_billing.environment', 'sandbox');
+    $gateway = Mockery::mock(\App\Services\Subscriptions\StripeBillingGateway::class);
+    $gateway->shouldReceive('provisionAdminOfferPrice')->twice()->andReturnUsing(function ($offer): array {
+        $currency = strtolower($offer->currency);
+        return ['id' => 'price_'.$currency, 'product' => 'prod_'.$currency, 'active' => true,
+            'currency' => $currency, 'unit_amount' => $offer->amount_minor, 'livemode' => false,
+            'type' => 'one_time', 'recurring' => null];
+    });
+    app()->instance(\App\Services\Subscriptions\StripeBillingGateway::class, $gateway);
     Livewire::test(CreateBillingPlanPrice::class)
         ->fillForm([
             'name' => '50 Credits', 'offer_key' => 'credits-50', 'credits' => 50,
-            'price' => '12.50', 'currency' => 'EUR', 'environment' => 'sandbox',
-            'stripe_product_id' => 'prod_50', 'stripe_price_id' => 'price_50',
+            'price_eur' => '12.50', 'price_usd' => '13.99',
         ])->call('create')->assertHasNoFormErrors();
 
     $this->assertDatabaseHas('billing_plan_prices', [
         'offer_key' => 'credits-50', 'kind' => 'topup', 'credits' => 50,
-        'amount_minor' => 1250, 'currency' => 'EUR', 'terms_version' => 'v1',
+        'amount_minor' => 1250, 'currency' => 'EUR', 'terms_version' => 'v1', 'stripe_price_id' => 'price_eur',
+    ]);
+    $this->assertDatabaseHas('billing_plan_prices', [
+        'offer_key' => 'credits-50', 'kind' => 'topup', 'credits' => 50,
+        'amount_minor' => 1399, 'currency' => 'USD', 'terms_version' => 'v1', 'stripe_price_id' => 'price_usd',
     ]);
 });
 

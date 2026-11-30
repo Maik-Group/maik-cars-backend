@@ -78,3 +78,77 @@ test('topups must match Stripe one-time prices and subscriptions require a term'
         'product' => 'prod_123', 'type' => 'one_time', 'recurring' => null]);
     expect($service->verifyAndPublish($actor, $topup, 'Verified', $gateway)->checkoutEligible())->toBeTrue();
 });
+
+
+test('admin publication verifies Stripe mode and amount before linking identifiers', function (): void {
+    config(['stripe_billing.environment' => 'sandbox', 'stripe_billing.secret_key' => 'sk_test_fake']);
+    $actor = offerActor();
+    $service = app(StripeOfferCatalogService::class);
+    $offer = $service->createDraft($actor, [...offerAttributes(), 'stripe_price_id' => null, 'stripe_product_id' => null], 'Draft');
+    $gateway = Mockery::mock(StripeBillingGateway::class);
+    $valid = ['id' => 'price_admin', 'product' => 'prod_admin', 'active' => true, 'livemode' => false,
+        'currency' => 'usd', 'unit_amount' => 2900, 'type' => 'recurring',
+        'recurring' => ['interval' => 'month', 'interval_count' => 3]];
+    $gateway->shouldReceive('provisionAdminOfferPrice')->once()->andReturn([...$valid, 'livemode' => true]);
+    expect(fn () => $service->publishAdminDraft($actor, $offer, 'Publish', $gateway))->toThrow(ValidationException::class);
+    $gateway->shouldReceive('provisionAdminOfferPrice')->once()->andReturn([...$valid, 'unit_amount' => 2901]);
+    expect(fn () => $service->publishAdminDraft($actor, $offer, 'Publish', $gateway))->toThrow(ValidationException::class);
+    expect($offer->fresh()->stripe_price_id)->toBeNull()->and($offer->fresh()->published_at)->toBeNull();
+
+    $other = User::factory()->create(['is_active' => true]);
+    expect(fn () => $service->publishAdminDraft($other, $offer, 'Unauthorized', $gateway))->toThrow(AuthorizationException::class);
+    $gateway->shouldReceive('provisionAdminOfferPrice')->once()->andReturn($valid);
+    $published = $service->publishAdminDraft($actor, $offer, 'Publish', $gateway);
+    expect($published->stripe_price_id)->toBe('price_admin')
+        ->and($published->stripe_product_id)->toBe('prod_admin')
+        ->and($published->offer_snapshot['stripe_price_id'])->toBe('price_admin')
+        ->and($published->checkoutEligible())->toBeTrue();
+    expect(fn () => $service->publishAdminDraft($actor, $published, 'Publish twice', $gateway))->toThrow(ValidationException::class);
+});
+
+test('admin gateway creates and recovers Stripe prices using immutable currency amounts and idempotency', function (string $kind, string $currency, int $amount, ?int $months): void {
+    config(['stripe_billing.environment' => 'sandbox', 'stripe_billing.secret_key' => 'sk_test_fake']);
+    $offer = app(StripeOfferCatalogService::class)->createDraft(offerActor(), [
+        ...offerAttributes(), 'kind' => $kind, 'currency' => $currency, 'amount_minor' => $amount,
+        'duration_months' => $months, 'stripe_price_id' => null, 'stripe_product_id' => null,
+    ], 'Draft');
+    $prices = Mockery::mock(\Stripe\Service\PriceService::class);
+    $client = new class($prices) extends \Stripe\StripeClient
+    {
+        public function __construct(private $prices) {}
+
+        public function getService($name)
+        {
+            return $this->prices;
+        }
+    };
+    $gateway = new class($client) extends StripeBillingGateway
+    {
+        public function __construct(private \Stripe\StripeClient $stripe) {}
+
+        protected function client(): \Stripe\StripeClient
+        {
+            return $this->stripe;
+        }
+    };
+    $remote = null;
+    $lookup = null;
+    $prices->shouldReceive('all')->once()->andReturn(\Stripe\Collection::constructFrom(['object' => 'list', 'data' => []]));
+    $prices->shouldReceive('create')->once()->andReturnUsing(function ($params, $opts) use ($offer, &$remote, &$lookup): \Stripe\Price {
+        expect($params['currency'])->toBe(strtolower($offer->currency))
+            ->and($params['unit_amount'])->toBe($offer->amount_minor)
+            ->and($params['product_data']['name'])->toBe($offer->name)
+            ->and($opts['idempotency_key'])->toBe($params['lookup_key']);
+        expect($params['recurring'] ?? null)->toBe($offer->kind === 'subscription'
+            ? ['interval' => 'month', 'interval_count' => $offer->duration_months] : null);
+        $lookup = $params['lookup_key'];
+        $remote = ['object' => 'price', 'id' => 'price_new', 'product' => 'prod_new', 'metadata' => $params['metadata']];
+        return \Stripe\Price::constructFrom($remote);
+    });
+    expect($gateway->provisionAdminOfferPrice($offer)['id'])->toBe('price_new');
+    $prices->shouldReceive('all')->once()->with(['lookup_keys' => [$lookup], 'limit' => 2])
+        ->andReturn(\Stripe\Collection::constructFrom(['object' => 'list', 'data' => [$remote]]));
+    expect($gateway->provisionAdminOfferPrice($offer)['id'])->toBe('price_new');
+    config(['stripe_billing.secret_key' => 'sk_live_fake']);
+    expect(fn () => $gateway->provisionAdminOfferPrice($offer))->toThrow(RuntimeException::class);
+})->with([['subscription', 'EUR', 2499, 3], ['topup', 'USD', 999, null]]);

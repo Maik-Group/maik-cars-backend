@@ -3,10 +3,13 @@
 namespace App\Filament\Resources\BillingPlanPrices\Pages;
 
 use App\Filament\Resources\BillingPlanPrices\BillingPlanPriceResource;
-use App\Services\Subscriptions\StripeOfferCatalogService;
+use App\Filament\Support\CurrencyOfferPricing;
+use App\Models\BillingPlanPrice;
 use Filament\Resources\Pages\CreateRecord;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 class CreateBillingPlanPrice extends CreateRecord
 {
@@ -15,27 +18,20 @@ class CreateBillingPlanPrice extends CreateRecord
     protected function handleRecordCreation(array $data): Model
     {
         Validator::make($data, [
-            'price' => ['required', 'numeric', 'decimal:0,2', 'gt:0', 'max:99999999'],
+            'offer_key' => ['required', 'alpha_dash', 'max:100', Rule::unique('billing_plan_prices', 'offer_key')->where('environment', config('stripe_billing.environment'))],
+            'price_eur' => ['required_without:price_usd', 'nullable', 'numeric', 'decimal:0,2', 'gt:0', 'max:99999999'],
+            'price_usd' => ['required_without:price_eur', 'nullable', 'numeric', 'decimal:0,2', 'gt:0', 'max:99999999'],
         ])->validate();
 
-        $attributes = [
-            'offer_key' => $data['offer_key'],
-            'name' => $data['name'],
-            'revision' => 1,
-            'environment' => (string) config('stripe_billing.environment'),
-            'kind' => 'topup',
-            'subscription_plan_id' => null,
-            'duration_months' => null,
-            'credits' => $data['credits'],
-            'currency' => $data['currency'],
-            'amount_minor' => (int) round((float) $data['price'] * 100),
-            'terms_version' => 'v1',
-            'stripe_product_id' => $data['stripe_product_id'],
-            'stripe_price_id' => $data['stripe_price_id'],
-        ];
+        return DB::transaction(function () use ($data): BillingPlanPrice {
+            CurrencyOfferPricing::save(
+                auth()->user(), $data['offer_key'], 'topup', $data['name'],
+                (int) $data['credits'], null, null, $data, 'v1'
+            );
 
-        return app(StripeOfferCatalogService::class)->createDraft(
-            auth()->user(), $attributes, 'Created credit package from admin'
-        );
+            return CurrencyOfferPricing::latest($data['offer_key'], 'USD')
+                ?? CurrencyOfferPricing::latest($data['offer_key'], 'EUR')
+                ?? throw new \LogicException('No credit package was created.');
+        });
     }
 }

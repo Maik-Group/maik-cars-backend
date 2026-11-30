@@ -8,7 +8,6 @@ use App\Filament\Resources\SubscriptionPlans\Pages\ListSubscriptionPlans;
 use App\Filament\Resources\SubscriptionPlans\Schemas\SubscriptionPlanForm;
 use App\Filament\Support\CurrencyOfferPricing;
 use App\Models\SubscriptionPlan;
-use Filament\Actions\Action;
 use Filament\Actions\EditAction;
 use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
@@ -42,16 +41,6 @@ class SubscriptionPlanResource extends Resource
             IconColumn::make('is_active')->label('Active')->boolean(),
         ])->defaultSort('sort_order')->recordActions([
             EditAction::make(),
-            Action::make('publishEur')->label('Publish EUR')->icon('heroicon-o-check-badge')
-                ->visible(fn (SubscriptionPlan $record): bool => static::canManagePrices()
-                    && CurrencyOfferPricing::pending($record->key, 'EUR')?->stripe_price_id !== null)
-                ->requiresConfirmation()
-                ->action(fn (SubscriptionPlan $record) => CurrencyOfferPricing::publish(auth()->user(), $record->key, 'EUR')),
-            Action::make('publishUsd')->label('Publish USD')->icon('heroicon-o-check-badge')
-                ->visible(fn (SubscriptionPlan $record): bool => static::canManagePrices()
-                    && CurrencyOfferPricing::pending($record->key, 'USD')?->stripe_price_id !== null)
-                ->requiresConfirmation()
-                ->action(fn (SubscriptionPlan $record) => CurrencyOfferPricing::publish(auth()->user(), $record->key, 'USD')),
         ]);
     }
 

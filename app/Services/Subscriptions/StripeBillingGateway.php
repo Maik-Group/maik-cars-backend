@@ -177,6 +177,70 @@ class StripeBillingGateway
         return $this->client()->prices->retrieve($id)->toArray();
     }
 
+
+    /**
+     * Recover or create one Stripe Price for an admin price save.
+     * Product creation is part of the Price request, avoiding orphan products.
+     */
+    public function provisionAdminOfferPrice(BillingPlanPrice $offer): array
+    {
+        $key = (string) config('stripe_billing.secret_key');
+        $environment = config('stripe_billing.environment');
+        if ($offer->environment !== $environment
+            || ! (($environment === 'sandbox' && str_starts_with($key, 'sk_test_'))
+                || ($environment === 'production' && str_starts_with($key, 'sk_live_')))) {
+            throw new RuntimeException('Stripe configuration does not match the offer environment.');
+        }
+        if ($offer->stripe_price_id) {
+            return $this->price($offer->stripe_price_id);
+        }
+
+        $fingerprint = hash('sha256', json_encode([
+            $offer->kind, $offer->name, $offer->duration_months, $offer->credits,
+            $offer->currency, $offer->amount_minor, $offer->terms_version, $offer->stripe_product_id,
+        ], JSON_THROW_ON_ERROR));
+        // Include price content: a failed multi-currency save can roll back the
+        // local revision number even after Stripe has created a remote price.
+        $identity = hash('sha256', implode('|', [$offer->environment, $offer->offer_key, $offer->revision, $fingerprint]));
+        $lookupKey = 'maik-admin-'.$identity;
+
+        $found = $this->client()->prices->all(['lookup_keys' => [$lookupKey], 'limit' => 2])->toArray()['data'] ?? [];
+        if (count($found) > 1 || ($found !== [] && ($found[0]['metadata']['maik_fingerprint'] ?? null) !== $fingerprint)) {
+            throw new RuntimeException('Existing Stripe Price does not match this draft identity.');
+        }
+        if ($found !== []) {
+            return $found[0];
+        }
+
+        $metadata = [
+            'maik_offer_key' => $offer->offer_key,
+            'maik_revision' => (string) $offer->revision,
+            'environment' => $offer->environment,
+            'credits' => (string) $offer->credits,
+            'maik_fingerprint' => $fingerprint,
+        ];
+        $params = [
+            'currency' => strtolower($offer->currency),
+            'unit_amount' => $offer->amount_minor,
+            'lookup_key' => $lookupKey,
+            'metadata' => $metadata,
+        ];
+        if ($offer->stripe_product_id) {
+            $params['product'] = $offer->stripe_product_id;
+        } else {
+            $params['product_data'] = ['name' => $offer->name, 'metadata' => $metadata];
+        }
+        // Keep the existing catalog contract. Prepaid checkout still uses
+        // one-time inline price_data and does not create recurring charges.
+        if ($offer->kind === 'subscription') {
+            $params['recurring'] = ['interval' => 'month', 'interval_count' => $offer->duration_months];
+        }
+
+        return $this->client()->prices->create($params, [
+            'idempotency_key' => $lookupKey,
+        ])->toArray();
+    }
+
     /**
      * Locate a previously created QA test price after a partial seeder run.
      * Stripe lookup keys survive its short-lived API idempotency cache.

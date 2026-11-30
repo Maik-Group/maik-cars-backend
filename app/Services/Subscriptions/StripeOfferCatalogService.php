@@ -51,15 +51,49 @@ class StripeOfferCatalogService
         if ($offer->published_at || $offer->retired_at || ! $offer->stripe_price_id || ! $offer->stripe_product_id) {
             throw ValidationException::withMessages(['stripe_price_id' => 'A new draft with both Stripe identifiers is required.']);
         }
+
         $remote = $gateway->price($offer->stripe_price_id);
+        $this->assertRemoteMatches($offer, $remote, $offer->stripe_price_id, $offer->stripe_product_id);
+
+        return $this->publishVerified($actor, $offer, $reason, $offer->stripe_price_id, $offer->stripe_product_id);
+    }
+
+    public function publishAdminDraft(User $actor, BillingPlanPrice $offer, string $reason, StripeBillingGateway $gateway): BillingPlanPrice
+    {
+        $this->authorize($actor, $reason);
+        $offer->refresh();
+        if ($offer->published_at || $offer->retired_at || $offer->environment !== config('stripe_billing.environment')) {
+            throw ValidationException::withMessages(['price' => 'An unpublished draft in the configured Stripe environment is required.']);
+        }
+
+        $remote = $gateway->provisionAdminOfferPrice($offer);
+        $priceId = $remote['id'] ?? null;
+        $productId = $remote['product'] ?? null;
+        if (is_array($productId)) {
+            $productId = $productId['id'] ?? null;
+        }
+        if (! is_string($priceId) || ! str_starts_with($priceId, 'price_')
+            || ! is_string($productId) || ! str_starts_with($productId, 'prod_')
+            || ($remote['livemode'] ?? null) !== ($offer->environment === 'production')
+            || ($offer->stripe_price_id && $offer->stripe_price_id !== $priceId)
+            || ($offer->stripe_product_id && $offer->stripe_product_id !== $productId)) {
+            throw ValidationException::withMessages(['price' => 'Stripe returned invalid or mismatched offer identifiers.']);
+        }
+        $this->assertRemoteMatches($offer, $remote, $priceId, $productId);
+
+        return $this->publishVerified($actor, $offer, $reason, $priceId, $productId);
+    }
+
+    private function assertRemoteMatches(BillingPlanPrice $offer, array $remote, string $priceId, string $productId): void
+    {
         $product = $remote['product'] ?? null;
         if (is_array($product)) {
             $product = $product['id'] ?? null;
         }
         $recurring = $remote['recurring'] ?? null;
-        $matches = ($remote['id'] ?? null) === $offer->stripe_price_id
+        $matches = ($remote['id'] ?? null) === $priceId
             && ($remote['active'] ?? false) === true
-            && $product === $offer->stripe_product_id
+            && $product === $productId
             && ($remote['currency'] ?? null) === strtolower($offer->currency)
             && is_numeric($remote['unit_amount'] ?? null)
             && (int) $remote['unit_amount'] === $offer->amount_minor
@@ -71,12 +105,16 @@ class StripeOfferCatalogService
         if (! $matches) {
             throw ValidationException::withMessages(['stripe_price_id' => 'Stripe Price differs from the local immutable offer.']);
         }
+    }
 
-        return DB::transaction(function () use ($actor, $offer, $reason): BillingPlanPrice {
+    private function publishVerified(User $actor, BillingPlanPrice $offer, string $reason, string $priceId, string $productId): BillingPlanPrice
+    {
+        return DB::transaction(function () use ($actor, $offer, $reason, $priceId, $productId): BillingPlanPrice {
             $locked = BillingPlanPrice::query()->lockForUpdate()->findOrFail($offer->getKey());
-            if ($locked->published_at || $locked->retired_at || $locked->updated_at?->ne($offer->updated_at)) {
+            if ($locked->published_at || $locked->retired_at || $locked->getAttributes() !== $offer->getAttributes()) {
                 throw ValidationException::withMessages(['stripe_price_id' => 'Offer changed during verification; retry.']);
             }
+            $locked->forceFill(['stripe_price_id' => $priceId, 'stripe_product_id' => $productId]);
             $locked->forceFill(['verified_at' => now(), 'published_at' => now(), 'offer_snapshot' => $this->snapshot($locked->getAttributes())])->save();
             $this->audit($actor, $locked, 'publish_stripe_offer', $reason);
 

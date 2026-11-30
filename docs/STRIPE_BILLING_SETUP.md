@@ -12,15 +12,18 @@ Subscription enforcement and purchase logic have the same behavior in Stripe tes
 - `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` are private backend credentials for the same Stripe mode. Use separate webhook signing secrets for test and live.
 - `STRIPE_RETURN_URL` and `STRIPE_PORTAL_RETURN_URL` are verified HTTPS return destinations. Returning from checkout never grants credit; only verified provider evidence does.
 - `STRIPE_PORTAL_CONFIGURATION` and `STRIPE_RESTRICTED_PORTAL_CONFIGURATION` must enforce safe subscription changes.
-- Publish and verify matching Stripe prices in the admin catalog. Unverified or draft prices cannot be purchased.
+- Save EUR and/or USD amounts in Subscription Plans or Credit Packages. The backend provisions and verifies matching Stripe prices before committing the save. Unverified prices cannot be purchased.
 - Native external payments must meet Apple/Google policy and applicable country/program requirements before the app offers them. Keys do not provide policy approval.
 ## Operations
 
 1. Run additive migrations against a verified staging database first. Do **not**
    run `migrate:fresh` on live or shared data.
-2. Configure immutable `billing_plan_prices` with verified Stripe product
-   and price identities; publish only matching price/quantity/term/currency
-   snapshots. An unpublished/unverified price cannot create a checkout.
+2. Save catalog prices in the admin forms. Stripe product and price identifiers are
+   assigned automatically; no separate publish action is required. Historical
+   verified price snapshots remain immutable. Re-save a pre-existing unverified
+   offer to synchronize it; until then, it is not available for checkout. If
+   synchronization fails, the local changes roll back. Retrying the same price
+   reuses its remote lookup identity.
 3. Register raw-body webhook `POST /api/v1/billing/stripe/webhook` in the
    Stripe account with API version `2026-10-28.endive`; events must be sent
    to this HTTPS path. Enable workers and scheduled
